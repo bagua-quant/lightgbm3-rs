@@ -99,3 +99,9 @@ Much reference was made to implementation and documentation. Thanks.
 
 - [microsoft/LightGBM](https://github.com/microsoft/LightGBM)
 - [davechallis/rust-xgboost](https://github.com/davechallis/rust-xgboost)
+
+## 补充
+```
+# ubuntu
+sudo apt install libboost1.83-dev libboost-filesystem1.83-dev libboost-system1.83-dev
+```
