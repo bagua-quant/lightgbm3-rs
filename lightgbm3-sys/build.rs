@@ -48,7 +48,8 @@ fn main() {
     let cfg = cfg
         .profile("Release")
         .cxxflag("-std=c++14")
-        .define("BUILD_STATIC_LIB", "ON");
+        .define("BUILD_STATIC_LIB", "ON")
+        .define("CMAKE_CXX_EXTENSIONS", "ON");
     #[cfg(not(feature = "openmp"))]
     let cfg = cfg.define("USE_OPENMP", "OFF");
     #[cfg(feature = "gpu")]
