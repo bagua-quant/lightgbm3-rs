@@ -85,6 +85,42 @@ impl Booster {
         Ok(())
     }
 
+    /// Registers a validation dataset so LightGBM maintains its scores incrementally.
+    ///
+    /// The dataset must have been created with the training dataset as reference,
+    /// otherwise LightGBM rejects it for mismatched bin mappers.
+    pub fn add_valid_data(&mut self, valid: &Dataset) -> Result<()> {
+        lgbm_call!(lightgbm3_sys::LGBM_BoosterAddValidData(
+            self.handle,
+            valid.handle
+        ))?;
+        Ok(())
+    }
+
+    /// Returns LightGBM's incrementally maintained scores for a registered dataset.
+    ///
+    /// `data_idx` is 0 for the training data, 1 for the first validation dataset, and so on.
+    /// This is the C API equivalent of a custom evaluation function: it avoids re-predicting
+    /// the whole dataset from the dense matrix on every iteration.
+    pub fn predict_at(&self, data_idx: i32) -> Result<Vec<f64>> {
+        let mut len: i64 = 0;
+        lgbm_call!(lightgbm3_sys::LGBM_BoosterGetNumPredict(
+            self.handle,
+            data_idx,
+            &mut len
+        ))?;
+        let mut out = vec![0.0_f64; len as usize];
+        let mut out_len: i64 = 0;
+        lgbm_call!(lightgbm3_sys::LGBM_BoosterGetPredict(
+            self.handle,
+            data_idx,
+            &mut out_len,
+            out.as_mut_ptr()
+        ))?;
+        out.truncate(out_len as usize);
+        Ok(out)
+    }
+
     /// Load model from file.
     pub fn from_file(filename: &str) -> Result<Self> {
         let filename_str = CString::new(filename).unwrap();
@@ -1136,6 +1172,53 @@ mod tests {
     }
 
     #[test]
+    fn incremental_validation_scores_match_dense_prediction() {
+        let rows = 40;
+        let n_features = 2;
+        let mut x = Vec::with_capacity(rows * n_features);
+        let mut y = Vec::with_capacity(rows);
+        for i in 0..rows {
+            x.push((i % 5) as f64);
+            x.push((i as f64) * 0.01);
+            y.push(if i % 5 >= 3 { 1.0 } else { 0.0 });
+        }
+        let dataset = Dataset::from_slice_with_params(
+            &x,
+            &y,
+            n_features as i32,
+            true,
+            "verbosity=-1 max_bin=255 min_data_in_leaf=1",
+            None,
+        )
+        .unwrap();
+        let valid =
+            Dataset::from_slice_with_reference(&x, &y, n_features as i32, true, Some(&dataset))
+                .unwrap();
+        let mut bst = Booster::from_dataset_with_params(
+            &dataset,
+            "objective=regression verbosity=-1 num_threads=1 min_data_in_leaf=1",
+        )
+        .unwrap();
+        bst.add_valid_data(&valid).unwrap();
+        for _ in 0..3 {
+            assert!(!bst.update_one().unwrap());
+        }
+        let incremental = bst.predict_at(1).unwrap();
+        let dense = bst.predict(&x, n_features as i32, true).unwrap();
+        assert_eq!(incremental.len(), dense.len());
+        for (a, b) in incremental.iter().zip(&dense) {
+            assert!((a - b).abs() < 1e-12, "incremental {a} != dense {b}");
+        }
+        bst.rollback_one().unwrap();
+        let incremental = bst.predict_at(1).unwrap();
+        let dense = bst.predict(&x, n_features as i32, true).unwrap();
+        assert_eq!(incremental.len(), dense.len());
+        for (a, b) in incremental.iter().zip(&dense) {
+            assert!((a - b).abs() < 1e-12, "incremental {a} != dense {b}");
+        }
+    }
+
+    #[test]
     fn incremental_update_and_rollback() {
         let rows = 40;
         let n_features = 2;
@@ -1166,7 +1249,10 @@ mod tests {
             assert!(!bst.update_one().unwrap());
         }
         assert_eq!(bst.num_iterations(), 3);
-        assert_eq!(bst.predict(&x, n_features as i32, true).unwrap().len(), rows);
+        assert_eq!(
+            bst.predict(&x, n_features as i32, true).unwrap().len(),
+            rows
+        );
         bst.rollback_one().unwrap();
         assert_eq!(bst.num_iterations(), 2);
         let restored = Booster::from_string(&bst.save_string().unwrap()).unwrap();
