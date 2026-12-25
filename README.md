@@ -103,5 +103,5 @@ Much reference was made to implementation and documentation. Thanks.
 ## 补充
 ```
 # ubuntu
-sudo apt install libboost1.83-dev libboost-filesystem1.83-dev libboost-system1.83-dev
+sudo apt install ocl-icd-opencl-dev libboost1.83-dev libboost-filesystem1.83-dev libboost-system1.83-dev
 ```
