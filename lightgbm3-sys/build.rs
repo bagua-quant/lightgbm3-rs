@@ -105,4 +105,10 @@ fn main() {
     } else {
         println!("cargo:rustc-link-lib=static=_lightgbm");
     }
+    #[cfg(feature = "gpu")]
+    {
+        println!("cargo:rustc-link-lib=OpenCL");
+        println!("cargo:rustc-link-lib=boost_filesystem");
+        println!("cargo:rustc-link-lib=boost_system");
+    }
 }
