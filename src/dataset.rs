@@ -197,6 +197,37 @@ impl Dataset {
         is_row_major: bool,
         reference: Option<&Dataset>,
     ) -> Result<Self> {
+        Self::from_slice_inner(flat_x, label, n_features, is_row_major, "", reference)
+    }
+
+    /// Creates a new `Dataset` from flat slice with LightGBM parameters and optional weights.
+    ///
+    /// Parameters such as `categorical_feature`, `max_bin` and `verbosity` only take effect
+    /// at dataset construction time, so pass them here instead of to the booster.
+    pub fn from_slice_with_params<T: DType>(
+        flat_x: &[T],
+        label: &[f32],
+        n_features: i32,
+        is_row_major: bool,
+        params: &str,
+        weight: Option<&[f32]>,
+    ) -> Result<Self> {
+        let mut dataset =
+            Self::from_slice_inner(flat_x, label, n_features, is_row_major, params, None)?;
+        if let Some(weight) = weight {
+            dataset.set_weights(weight)?;
+        }
+        Ok(dataset)
+    }
+
+    fn from_slice_inner<T: DType>(
+        flat_x: &[T],
+        label: &[f32],
+        n_features: i32,
+        is_row_major: bool,
+        params: &str,
+        reference: Option<&Dataset>,
+    ) -> Result<Self> {
         if n_features <= 0 {
             return Err(Error::new("number of features should be greater than 0"));
         }
@@ -215,7 +246,8 @@ impl Dataset {
                 n_rows
             )));
         }
-        let params = CString::new("").unwrap();
+        let params = CString::new(params)
+            .map_err(|_| Error::new("parameters contain an interior NUL byte"))?;
         let label_str = CString::new("label").unwrap();
         let ref_handle = reference.map_or(std::ptr::null_mut(), |r| r.handle);
         let mut dataset_handle = std::ptr::null_mut();

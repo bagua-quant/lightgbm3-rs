@@ -54,6 +54,37 @@ impl Booster {
         Ok(booster)
     }
 
+    /// Creates a booster from a dataset and a LightGBM parameter string.
+    pub fn from_dataset_with_params(dataset: &Dataset, params: &str) -> Result<Self> {
+        let params = CString::new(params)
+            .map_err(|_| Error::new("parameters contain an interior NUL byte"))?;
+        let mut handle = std::ptr::null_mut();
+        lgbm_call!(lightgbm3_sys::LGBM_BoosterCreate(
+            dataset.handle,
+            params.as_ptr(),
+            &mut handle
+        ))?;
+        Self::new(handle)
+    }
+
+    /// Performs one boosting iteration; returns `true` if an empty tree was produced.
+    pub fn update_one(&mut self) -> Result<bool> {
+        let mut is_finished: i32 = 0;
+        lgbm_call!(lightgbm3_sys::LGBM_BoosterUpdateOneIter(
+            self.handle,
+            &mut is_finished
+        ))?;
+        self.n_iterations = self.inner_num_iterations()?;
+        Ok(is_finished != 0)
+    }
+
+    /// Rolls back the last boosting iteration.
+    pub fn rollback_one(&mut self) -> Result<()> {
+        lgbm_call!(lightgbm3_sys::LGBM_BoosterRollbackOneIter(self.handle))?;
+        self.n_iterations = self.inner_num_iterations()?;
+        Ok(())
+    }
+
     /// Load model from file.
     pub fn from_file(filename: &str) -> Result<Self> {
         let filename_str = CString::new(filename).unwrap();
@@ -1102,5 +1133,43 @@ mod tests {
             "Expected early stopping to trigger before 100 iterations, got {}",
             bst.num_iterations()
         );
+    }
+
+    #[test]
+    fn incremental_update_and_rollback() {
+        let rows = 40;
+        let n_features = 2;
+        let mut x = Vec::with_capacity(rows * n_features);
+        let mut y = Vec::with_capacity(rows);
+        for i in 0..rows {
+            x.push((i % 5) as f64);
+            x.push((i as f64) * 0.01);
+            y.push(if i % 5 >= 3 { 1.0 } else { 0.0 });
+        }
+        let weights: Vec<f32> = vec![1.0; rows];
+        let dataset = Dataset::from_slice_with_params(
+            &x,
+            &y,
+            n_features as i32,
+            true,
+            "verbosity=-1 max_bin=255 min_data_in_leaf=1 categorical_feature=0",
+            Some(&weights),
+        )
+        .unwrap();
+        let mut bst = Booster::from_dataset_with_params(
+            &dataset,
+            "objective=regression verbosity=-1 num_threads=1 min_data_in_leaf=1",
+        )
+        .unwrap();
+        assert_eq!(bst.num_iterations(), 0);
+        for _ in 0..3 {
+            assert!(!bst.update_one().unwrap());
+        }
+        assert_eq!(bst.num_iterations(), 3);
+        assert_eq!(bst.predict(&x, n_features as i32, true).unwrap().len(), rows);
+        bst.rollback_one().unwrap();
+        assert_eq!(bst.num_iterations(), 2);
+        let restored = Booster::from_string(&bst.save_string().unwrap()).unwrap();
+        assert_eq!(restored.num_iterations(), 2);
     }
 }
